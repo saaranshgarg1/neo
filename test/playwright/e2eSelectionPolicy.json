@@ -278,6 +278,7 @@
         "neural-link/CreateComponent.spec.mjs",
         "neural-link/CreateGrid.spec.mjs",
         "neural-link/HighlightComponent.spec.mjs",
+        "neural-link/LivePreview.spec.mjs",
         "neural-link/Redo.spec.mjs",
         "neural-link/RemoveComponent.spec.mjs",
         "neural-link/WindowOps.spec.mjs",

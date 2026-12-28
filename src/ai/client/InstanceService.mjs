@@ -966,7 +966,7 @@ class InstanceService extends Service {
      */
     rejectFunctionBearingCreateConfig(value, path='config') {
         if (typeof value === 'function') {
-            throw new Error(`create_instance: function-bearing config is not supported at ${path}; pass a registered handler id string instead.`)
+            throw new Error(`create_instance: function-bearing config is not supported at ${path}; pass a registered handler id string instead. To bring a class with its own logic, send its source as the \`value\` of a \`live-preview\`.`)
         }
 
         if (!value || typeof value !== 'object') {

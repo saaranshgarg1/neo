@@ -148,5 +148,21 @@ test.describe('Neo.code.LivePreview — Mermaid source', () => {
 
         expect(Object.values(map)).toEqual([{code: 'export default Neo.component.Base', language: 'javascript'}]);
         expect(LivePreview.config.language).toBe('neomjs')
+    });
+
+    test('a source with a trailing line break is trimmed once, so the config holds what the editor shows', () => {
+        const source = 'class Probe extends Neo.component.Base {}\n';
+
+        preview = Neo.create(LivePreview, {value: source});
+
+        expect(preview.value).toBe('class Probe extends Neo.component.Base {}');
+        expect(preview.getItem('editor').value).toBe(preview.value)
+    });
+
+    test('null stays null', () => {
+        preview = Neo.create(LivePreview, {value: null});
+
+        expect(preview.value).toBeNull();
+        expect(preview.getItem('editor').value).toBe('')
     })
 });

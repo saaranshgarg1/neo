@@ -211,6 +211,41 @@ This is why Neural Link is different from generic browser control. Browser
 control can click what a human can click. Neural Link can inspect and mutate what
 the application knows.
 
+## Bringing A New Class Into The Running App
+
+`create_instance` creates components that already exist. A function in its
+config is refused, because a function does not travel over the wire. When the
+agent needs a new class with its own logic, it sends the class source as the
+`value` of a `live-preview` component.
+
+`Neo.code.LivePreview` imports any module and runs the code of its `value` in
+every environment, including a production build. `value` is plain text, so an
+agent can send it. The executor removes the previous class from its namespace
+before a new run, so a changed class takes effect without a reload.
+
+In an app that has loaded `Neo.code.LivePreview` (the
+`examples/code/livePreview` example does), create one with `create_instance`
+and send the source as `value`:
+
+```json
+{
+  "className": "Neo.code.LivePreview",
+  "parentId": "neo-component-1",
+  "config": {
+    "id": "square-counter",
+    "activeView": "preview",
+    "value": "import Button from '../button/Base.mjs';\nimport Container from '../container/Base.mjs';\n\nclass SquareCounter extends Container {\n    static config = {\n        className: 'MyApp.SquareCounter',\n        items: [{\n            module: Button,\n            reference: 'button',\n            text: '0 squared is 0',\n            handler: 'up.onButtonClick'\n        }]\n    }\n\n    count = 0\n\n    onButtonClick() {\n        this.count++;\n        this.getReference('button').text = `${this.count} squared is ${this.count * this.count}`\n    }\n}\n\nexport default Neo.setupClass(SquareCounter);"
+  }
+}
+```
+
+Send a changed source as `value` again to run a new version. `undo` takes the
+previous source back.
+
+A `value` that runs is code. An app that lets a visitor's AI write must grant
+neither a `live-preview` nor a `markdown` component with a live-preview block.
+See [An App Is Data](./decisions/0050-an-app-is-data.md).
+
 ## What Stays In Reference
 
 This guide is the concept. The tool catalog is intentionally not copied here.

@@ -106,6 +106,16 @@ test.describe('Neo.ai.client.InstanceService - create_instance', () => {
         expect(Neo.getComponent('created-button')?.isDestroyed ?? true).toBe(true)
     });
 
+    test('rejects a function-bearing config and names live-preview as the way to bring a class with logic', () => {
+        expect(() => service.createInstance({
+            ntype   : 'button',
+            parentId: 'create-instance-container',
+            config  : {id: 'function-button', handler: () => {}}
+        }, ID)).toThrow(/function-bearing config is not supported at config\.handler.*live-preview/);
+
+        expect(Neo.getComponent('function-button')).toBeNull()
+    });
+
     test('rejects `module` class references at top level and nested (recursive boundary)', () => {
         expect(() => service.createInstance({
             config: {module: 'Neo.button.Base'}

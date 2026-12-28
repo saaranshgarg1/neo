@@ -216,7 +216,7 @@ class LivePreview extends Container {
      */
     afterSetValue(value, oldValue) {
         if (value !== null || oldValue !== undefined) {
-            this.getItem('editor').value = value?.trim() ?? ''
+            this.getItem('editor').value = value ?? ''
         }
     }
 
@@ -240,6 +240,16 @@ class LivePreview extends Container {
      */
     beforeSetLanguage(value, oldValue) {
         return this.beforeSetEnumValue(value, oldValue, 'language')
+    }
+
+    /**
+     * @summary Trims source once, so the config holds what the editor shows and undo can compare them.
+     * @param {String|null} value
+     * @returns {String|null}
+     * @protected
+     */
+    beforeSetValue(value) {
+        return typeof value === 'string' ? value.trim() : value
     }
 
     /**
