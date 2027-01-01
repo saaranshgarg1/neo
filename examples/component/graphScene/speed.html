@@ -1,0 +1,30 @@
+<!DOCTYPE HTML>
+<html lang="en">
+<head>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta charset="UTF-8">
+    <title>GraphScene speed</title>
+    <link rel="stylesheet" href="./speed.css">
+</head>
+<body>
+    <main class="graph-speed">
+        <header class="graph-speed-head">
+            <h1>GraphScene speed</h1>
+            <p>200,000 nodes and 100,000 edges, drawn on this GPU. A run reports the median and 95th percentile over at least 90 GPU-completed frames and refuses to report when the tab was hidden meanwhile.</p>
+        </header>
+        <div class="graph-speed-controls">
+            <button id="run" type="button">Measure</button>
+            <button id="copy" type="button" disabled>Copy result</button>
+        </div>
+        <p id="status" class="graph-speed-status" role="status">Press Measure to run the benchmark.</p>
+        <canvas id="canvas" class="graph-speed-canvas"></canvas>
+    </main>
+    <script type="module">
+        import Neo            from '../../../src/Neo.mjs';
+        import * as core      from '../../../src/core/_export.mjs';
+        import SpeedBench     from './SpeedBench.mjs';
+
+        globalThis.graphSpeedBench = Neo.create(SpeedBench);
+    </script>
+</body>
+</html>

@@ -1,0 +1,64 @@
+html, body {
+    height: 100%;
+    margin: 0;
+}
+
+body {
+    background: #0b1220;
+    color: #f1f5ff;
+    font: 1rem/1.5 system-ui, sans-serif;
+}
+
+.graph-speed {
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    height: 100%;
+    padding: 1rem;
+}
+
+.graph-speed-head h1 {
+    font-size: 1.35rem;
+    margin: 0 0 0.25rem;
+}
+
+.graph-speed-head p {
+    color: #9aa7bd;
+    margin: 0;
+    max-width: 60rem;
+}
+
+.graph-speed-controls {
+    display: flex;
+    gap: 0.5rem;
+}
+
+.graph-speed-controls button {
+    background: #1d4ed8;
+    border: 0;
+    border-radius: 0.375rem;
+    color: #fff;
+    cursor: pointer;
+    font: inherit;
+    padding: 0.4rem 0.9rem;
+}
+
+.graph-speed-controls button:disabled {
+    cursor: default;
+    opacity: 0.5;
+}
+
+.graph-speed-status {
+    font-family: ui-monospace, monospace;
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+.graph-speed-canvas {
+    background: #050914;
+    border: 1px solid #1e293b;
+    flex: 1;
+    min-height: 0;
+    width: 100%;
+}

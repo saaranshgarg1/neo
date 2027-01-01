@@ -1073,6 +1073,11 @@ class GraphScene extends Base {
      */
     contextLost = false
     /**
+     * @summary Draw calls issued since the canvas arrived: the witness that an idle scene draws none.
+     * @member {Number} drawCalls=0
+     */
+    drawCalls = 0
+    /**
      * The labels the last frame drew, the scene's own and then the near names, `{index, text, x, y}` each: the node's
      * index and, in CSS pixels, the point the label names, which the label sits above.
      * @member {Object[]} drawnLabels=[]
@@ -1129,6 +1134,12 @@ class GraphScene extends Base {
      */
     frames = 0
     /**
+     * True while a change has been requested and not yet drawn; a paused renderer keeps it until `resume`.
+     * @member {Boolean} frameDirty=false
+     * @protected
+     */
+    frameDirty = false
+    /**
      * The renderer string the context reports, for the stats.
      * @member {String|null} gpu=null
      */
@@ -1178,6 +1189,16 @@ class GraphScene extends Base {
      * @member {Object|null} surfaces=null
      */
     surfaces = null
+    /**
+     * @summary Bytes uploaded to the GPU since the canvas arrived.
+     * @member {Number} uploadedBytes=0
+     */
+    uploadedBytes = 0
+    /**
+     * @summary GPU upload calls since the canvas arrived: a buffer write or a texture upload each.
+     * @member {Number} uploads=0
+     */
+    uploads = 0
 
     /**
      * The `webglcontextlost` listener, one reference so `clearGraph` can remove it.
@@ -1364,8 +1385,9 @@ class GraphScene extends Base {
         me.drawnWaiters.splice(0).forEach(resolve => resolve(false));
 
         me.set({
-            contextLost: false, drawnLabels: [], flightPlan: null, focus: null, focusDims: null, focusPlan: null,
-            focusShare : 1, focused: null, frames: 0, labelProgram: null, panAnchor: null, program: null, restores: 0, scene: null, view: null
+            contextLost: false, drawnLabels: [], drawCalls: 0, flightPlan: null, focus: null, focusDims: null, focusPlan: null,
+            focusShare : 1, focused: null, frameDirty: false, frames: 0, labelProgram: null, panAnchor: null, program: null,
+            restores   : 0, scene: null, uploadedBytes: 0, uploads: 0, view: null
         })
     }
 
@@ -1423,9 +1445,9 @@ class GraphScene extends Base {
      * buffer, the scene's counts, the level of detail of a clustered scene (`null` otherwise), the scene's
      * labels with the ones the last frame drew, names included (`null` without labels or names), the near look's
      * floor in drawing-buffer pixels and how far it has arrived, the names' atlas (`null` while there is none), what
-     * is uploaded to the GPU (`null` while nothing is), the frames, the focus (`null` without one) and the context
-     * state. `owed` is a requested frame that has not drawn: until it does, the frames and the labels drawn are the
-     * last frame's, not the current state's.
+     * is uploaded to the GPU (`null` while nothing is), the frames, the uploads, the bytes uploaded, the draw calls,
+     * the focus (`null` without one) and the context state. `owed` is a requested frame that has not drawn: until it
+     * does, the frames and the labels drawn are the last frame's, not the current state's.
      * @returns {Object}
      */
     getStats() {
@@ -1436,6 +1458,7 @@ class GraphScene extends Base {
             canvas     : gl ? [gl.canvas.width, gl.canvas.height] : [0, 0],
             contextLost: me.contextLost,
             counts     : scene ? {nodes: scene.count, edges: scene.edges.length / 2, paths: scene.paths.length} : null,
+            drawCalls  : me.drawCalls,
             flying     : me.flightPlan !== null,
             focus      : me.focused ? {easing: me.focusPlan !== null, nodes: me.focused.length} : null,
             frames     : me.frames,
@@ -1453,7 +1476,9 @@ class GraphScene extends Base {
                 paths: surfaces.paths.length,
                 ...surfaces.clusters && {bundles: surfaces.bundles.count / 2, clusters: surfaces.clusters.count},
                 ...surfaces.labels   && {labels: surfaces.labels.count}
-            } : null
+            } : null,
+            uploadedBytes: me.uploadedBytes,
+            uploads      : me.uploads
         }
     }
 
@@ -1839,6 +1864,18 @@ class GraphScene extends Base {
     }
 
     /**
+     * @summary Pauses drawing: cancels the pending frame and keeps the request owed until {@link #resume}. A hidden
+     * window therefore owes no frame, and the first draw after `resume` shows the current state.
+     */
+    pause() {
+        let me = this;
+
+        me.frameDirty = me.frameDirty || Boolean(me.animationId);
+        me.cancelFrame();
+        super.pause()
+    }
+
+    /**
      * @summary The node under a canvas position: the nearest whose projected centre lies within
      * `pickRadius`, against the current camera, so a hover answers right after an orbit. At the far level
      * no node is drawn, so none answers.
@@ -1913,27 +1950,31 @@ class GraphScene extends Base {
             if (level !== 'full') {
                 gl.bindVertexArray(surfaces.clusters.vao);
                 gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, surfaces.bundles.buffer);
-                gl.drawElements(gl.LINES, surfaces.bundles.count, gl.UNSIGNED_INT, 0)
+                gl.drawElements(gl.LINES, surfaces.bundles.count, gl.UNSIGNED_INT, 0);
+                me.drawCalls++
             }
 
             gl.bindVertexArray(surfaces.nodes.vao);
             gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, surfaces.edges.buffer);
 
             if (level === 'full') {
-                gl.drawElements(gl.LINES, surfaces.edges.count, gl.UNSIGNED_INT, 0)
+                gl.drawElements(gl.LINES, surfaces.edges.count, gl.UNSIGNED_INT, 0);
+                me.drawCalls++
             } else {
                 near.forEach(cluster => {
                     let {ranges} = scene.lod, count = ranges[cluster * 2 + 1];
 
                     // the byte offset of the cluster's first index; four bytes per UNSIGNED_INT
-                    count && gl.drawElements(gl.LINES, count, gl.UNSIGNED_INT, ranges[cluster * 2] * 4)
+                    count && gl.drawElements(gl.LINES, count, gl.UNSIGNED_INT, ranges[cluster * 2] * 4);
+                    count && me.drawCalls++
                 })
             }
 
             gl.uniform1f(program.uAlpha, sceneStyle.pathAlpha);
             surfaces.paths.forEach(path => {
                 gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, path.buffer);
-                gl.drawElements(gl.LINE_STRIP, path.count, gl.UNSIGNED_INT, 0)
+                gl.drawElements(gl.LINE_STRIP, path.count, gl.UNSIGNED_INT, 0);
+                me.drawCalls++
             });
 
             if (translate) {
@@ -1946,7 +1987,8 @@ class GraphScene extends Base {
             if (surfaces.beads.count) {
                 gl.bindVertexArray(surfaces.beads.vao);
                 gl.uniform1f(program.uAlpha, sceneStyle.beadAlpha);
-                gl.drawArrays(gl.POINTS, 0, surfaces.beads.count)
+                gl.drawArrays(gl.POINTS, 0, surfaces.beads.count);
+                me.drawCalls++
             }
 
             let points = level === 'far' ? surfaces.clusters : surfaces.nodes;
@@ -1956,11 +1998,13 @@ class GraphScene extends Base {
             // the floor is the nodes' own; the centroids standing in for them at the far level keep their sizes
             level === 'far' || gl.uniform1f(program.uFloor, me.nearFloor());
             gl.drawArrays(gl.POINTS, 0, points.count);
+            me.drawCalls++;
             gl.bindVertexArray(null)
         }
 
         me.drawLabels();
         me.frames++;
+        me.frameDirty = false;
         me.flightPlan || me.focusPlan ? me.requestFrame() : me.drawnWaiters.splice(0).forEach(resolve => resolve(true))
     }
 
@@ -1970,8 +2014,22 @@ class GraphScene extends Base {
     requestFrame() {
         let me = this;
 
+        me.frameDirty = true;
+
         if (me.canRender && !me.animationId) {
             me.animationId = hasRaf ? requestAnimationFrame(me.renderLoop) : setTimeout(me.renderLoop, 16)
+        }
+    }
+
+    /**
+     * @summary Resumes drawing: schedules the frame a pause kept owed, and no frame when nothing changed while paused.
+     */
+    resume() {
+        let me = this;
+
+        if (me.isPaused) {
+            me.isPaused = false;
+            me.frameDirty && me.requestFrame()
         }
     }
 
@@ -2352,11 +2410,13 @@ class GraphScene extends Base {
         gl.bindVertexArray(atlas.vao);
         gl.bindBuffer(gl.ARRAY_BUFFER, atlas.quads);
         gl.bufferData(gl.ARRAY_BUFFER, quads, gl.DYNAMIC_DRAW);
+        me.recordUpload(quads.byteLength);
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, atlas.texture);
         gl.uniform1i(labelProgram.uAtlas, 0);
         gl.uniform1f(labelProgram.uAlpha, alpha);
-        gl.drawArrays(gl.TRIANGLES, 0, items.length * 6)
+        gl.drawArrays(gl.TRIANGLES, 0, items.length * 6);
+        me.drawCalls++
     }
 
     /**
@@ -2448,7 +2508,8 @@ class GraphScene extends Base {
             context.clearRect(0, 0, canvas.width, canvas.height);
             context.strokeText(fit, cell.pad, cell.height / 2);
             context.fillText(fit, cell.pad, cell.height / 2);
-            gl.texSubImage2D(gl.TEXTURE_2D, 0, index % columns * cell.width, Math.floor(index / columns) * cell.height, gl.RGBA, gl.UNSIGNED_BYTE, canvas)
+            gl.texSubImage2D(gl.TEXTURE_2D, 0, index % columns * cell.width, Math.floor(index / columns) * cell.height, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
+            this.recordUpload(cell.width * cell.height * 4)
         });
 
         gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false)
@@ -2581,6 +2642,7 @@ class GraphScene extends Base {
 
         gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, buffer);
         gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
+        this.recordUpload(indices.byteLength);
 
         return {buffer, count: indices.length}
     }
@@ -2670,6 +2732,16 @@ class GraphScene extends Base {
         surfaces.beads = me.vertexArray(beadPositions, beadColors, beadSizes);
         gl.bindVertexArray(null);
         me.uploadFocus()
+    }
+
+    /**
+     * @summary Counts one upload for the stats.
+     * @param {Number} bytes Bytes written to the GPU
+     * @protected
+     */
+    recordUpload(bytes) {
+        this.uploads++;
+        this.uploadedBytes += bytes
     }
 
     /**
@@ -2764,6 +2836,7 @@ class GraphScene extends Base {
 
                 gl.bindBuffer(gl.ARRAY_BUFFER, surface.focus);
                 gl.bufferData(gl.ARRAY_BUFFER, pairs, gl.DYNAMIC_DRAW);
+                me.recordUpload(pairs.byteLength);
                 gl.enableVertexAttribArray(3);
                 gl.vertexAttribPointer(3, 2, gl.FLOAT, false, 0, 0)
             } else {
@@ -2833,6 +2906,7 @@ class GraphScene extends Base {
         gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
         gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+        me.recordUpload(width * height * 4);
 
         surfaces.labels = {...objects, boxes, count: origins.filter(Boolean).length, height, origins, ratio, width}
     }
@@ -2865,6 +2939,7 @@ class GraphScene extends Base {
             atlas                  = {...me.atlasObjects(), canvas, cell, columns, context, height: rows * cell.height, ratio, table: me.constructor.nameCells(columns * rows), width: columns * cell.width};
 
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, atlas.width, atlas.height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+        me.recordUpload(atlas.width * atlas.height * 4);
 
         // the canvas keeps its size, so its look holds for every name drawn into it
         context.fillStyle    = color;
@@ -2899,6 +2974,7 @@ class GraphScene extends Base {
             gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
             gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
             gl.enableVertexAttribArray(location);
+            this.recordUpload(data.byteLength);
             gl.vertexAttribPointer(location, size, gl.FLOAT, false, 0, 0);
             buffers.push(buffer)
         });

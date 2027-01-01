@@ -1481,6 +1481,108 @@ test.describe('Neo.component.GraphScene — public component, multi-instance, ev
         expect(state).toEqual({drawn: false, isUnsupported: true})
     });
 
+    test('a graph scene rests quiet in two real windows: a drag draws only in the window dragged and nothing while idle', async ({browser, context, page}) => {
+        await context.route('**/examples/component/graphScene/neo-config.json*', async route => {
+            const response = await route.fetch({maxRetries: 2}),
+                  json     = JSON.parse(await response.text());
+
+            json.useSharedWorkers = true;
+            await route.fulfill({response, body: JSON.stringify(json, null, 4)})
+        });
+
+        await page.goto(EXAMPLE);
+        await expect(page.locator('canvas.neo-graph-scene')).toBeVisible({timeout: 30000});
+        await sizedSceneDrawn(page);
+
+        const appWorker = await attachPageSharedAppWorker({browser, page});
+
+        let popup;
+        try {
+            [popup] = await Promise.all([
+                page.waitForEvent('popup'),
+                page.evaluate(() => Boolean(window.open('/examples/component/graphScene/index.html', 'graph-scene-quiet')))
+            ]);
+
+            await expect(popup.locator('canvas.neo-graph-scene')).toBeVisible({timeout: 30000});
+
+            const readStats = () => appWorker.evaluate(async () => {
+                const out = [];
+
+                for (const app of Object.values(Neo.apps)) {
+                    const comp = app.mainView?.getReference?.('canvas');
+
+                    if (comp?.className === 'Neo.component.GraphScene' && comp.isCanvasReady) {
+                        const stats = await comp.getStats();
+
+                        out.push({drawCalls: stats?.drawCalls, frames: stats?.frames, owed: stats?.owed, uploads: stats?.uploads, windowId: app.windowId})
+                    }
+                }
+
+                return out.sort((a, b) => a.windowId.localeCompare(b.windowId))
+            });
+
+            await expect.poll(async () => {
+                const stats = await readStats();
+
+                return stats.length === 2 && stats.every(item => item.frames > 0 && !item.owed)
+            }, {timeout: 20000}).toBe(true);
+
+            // both windows' boot frames settle first: the baseline is taken from two reads that agree
+            let settled;
+
+            await expect.poll(async () => {
+                const previous = settled;
+
+                settled = await readStats();
+
+                return Boolean(previous) && settled.every((item, index) => item.frames === previous[index].frames && !item.owed)
+            }, {message: 'the boot frames of both windows settle', timeout: 10000}).toBe(true);
+
+            const before          = await readStats(),
+                  [first, second] = before;
+
+            expect(first.frames).toBeGreaterThan(0);
+            expect(second.frames).toBeGreaterThan(0);
+            expect(first.uploads, 'each window uploaded its scene once').toBeGreaterThan(0);
+
+            const box = await page.locator('canvas.neo-graph-scene').boundingBox();
+
+            await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+            await page.mouse.down();
+            await page.mouse.move(box.x + box.width / 2 + 90, box.y + box.height / 2 + 20, {steps: 6});
+            await page.mouse.up();
+
+            await expect.poll(async () => {
+                const now  = await readStats(),
+                      prev = new Map(before.map(item => [item.windowId, item]));
+
+                return now.every(item => !item.owed) && now.find(item => item.windowId === first.windowId).frames > prev.get(first.windowId).frames
+            }, {timeout: 10000}).toBe(true);
+
+            const afterDrag  = await readStats(),
+                  dragged    = afterDrag.find(item => item.windowId === first.windowId),
+                  other      = afterDrag.find(item => item.windowId === second.windowId),
+                  beforeDrag = before.find(item => item.windowId === first.windowId);
+
+            expect(dragged.frames, 'the dragged window drew').toBeGreaterThan(beforeDrag.frames);
+            expect(dragged.drawCalls, 'and issued draw calls').toBeGreaterThan(beforeDrag.drawCalls);
+            expect(other.frames, 'the other window drew nothing for the drag').toBe(second.frames);
+            expect(other.drawCalls, 'and issued no draw call').toBe(second.drawCalls);
+            expect(dragged.uploads, 'a drag re-uploads no scene geometry (only label quads, which move with their nodes)')
+                .toBeLessThan(beforeDrag.uploads + (dragged.frames - beforeDrag.frames) * 4);
+
+            // wall-clock-under-test: without a change both windows rest; the drag's last frame has landed
+            await page.waitForTimeout(1000);
+
+            const idle = await readStats();
+
+            expect(idle.find(item => item.windowId === first.windowId).frames, 'the dragged window rests').toBe(dragged.frames);
+            expect(idle.find(item => item.windowId === second.windowId).frames, 'the other window rests').toBe(second.frames)
+        } finally {
+            await popup?.close().catch(() => {})
+        }
+    });
+
     test('preserves scene and camera when moved between windows', async ({browser, context, page}) => {
         await context.route('**/examples/component/graphScene/neo-config.json*', async route => {
             const response = await route.fetch({maxRetries: 2}),
