@@ -81,6 +81,7 @@ class MessageList extends Container {
         },
         /**
          * Shared `Set` of expanded part ids passed to all pooled rows so expanded cards survive recycling.
+         * Holds the active Store's choices; each Store's choices are remembered per list across swaps.
          * @member {Set<String>|null} expandedParts=null
          */
         expandedParts: null,
@@ -170,7 +171,8 @@ class MessageList extends Container {
          */
         localized: true,
         /**
-         * Message store backing the conversation transcript; swapping replaces the displayed session cleanly.
+         * Message store backing the conversation transcript; swapping replaces the displayed session cleanly and
+         * remembers each Store's part disclosure and failure-history choices per list.
          * @member {Neo.data.Store|null} store_=null
          * @reactive
          */
@@ -213,6 +215,20 @@ class MessageList extends Container {
      * @private
      */
     #storeListeners = null
+    /**
+     * Per-Store snapshots of {@link #expandedParts} and the companion failure auto-open history, so swapping Stores
+     * restores that conversation's card choices without keeping unreferenced Stores alive.
+     * @member {WeakMap<Neo.data.Store, {expanded: Set<String>, autoOpened: Set<String>}>} #viewStates=new WeakMap()
+     * @private
+     */
+    #viewStates = new WeakMap()
+    /**
+     * Backing Store whose card choices currently populate {@link #expandedParts}; differs from {@link #store} when
+     * `store` is a borrowed path store that re-points its `sourceId` on session swaps.
+     * @member {Neo.data.Store|null} #viewStateStore=null
+     * @private
+     */
+    #viewStateStore = null
 
     /**
      * @summary Initializes the shared {@link #expandedParts} `Set` before child construction.
@@ -273,6 +289,8 @@ class MessageList extends Container {
             oldValue.un(me.#storeListeners);
             me.#storeListeners = null
         }
+
+        me.syncViewState(value);
 
         me.#announcedIds.clear();
 
@@ -470,12 +488,17 @@ class MessageList extends Container {
     }
 
     /**
-     * @summary Resets polite announcement tracking when a borrowed pathStore switches to another backing session store.
+     * @summary Follows a borrowed pathStore re-pointing at another backing session store, and resets polite
+     * announcement tracking when that swap carries `sourceChanged`.
      * @param {Object} [data] Store load payload
      * @protected
      */
     onStoreLoad(data) {
         let me = this;
+
+        // A borrowed path store re-points its `sourceId` and fires a plain load before `sourceChanged`.
+        // Swap the card choices on that first load so rows never reconcile against the previous Store's state.
+        me.syncViewState(me.store);
 
         if (!data?.sourceChanged) {
             return
@@ -674,6 +697,78 @@ class MessageList extends Container {
         }
 
         me.syncJumpToLatest()
+    }
+
+    /**
+     * @summary Resolves the Store that owns the conversation represented by `store`. A borrowed path store re-points
+     * its `sourceId` on session swaps instead of changing identity, so its backing session Store is the real key.
+     * @param {Neo.data.Store|null} store Store bound to this list
+     * @returns {Neo.data.Store|null}
+     * @protected
+     */
+    resolveViewStore(store) {
+        return store ? (store.getSource?.() || store) : null
+    }
+
+    /**
+     * @summary Saves the active Store's disclosure and failure-history choices and restores the incoming Store's
+     * (or fresh defaults for an unseen Store) in place so the shared Sets and their companion WeakMap entries keep
+     * the same identity. A first bind adopts any configured entries, even when the Store is attached late.
+     * @param {Neo.data.Store|null} store Store bound to this list (a borrowed path store follows its backing Store)
+     * @protected
+     */
+    syncViewState(store) {
+        let me         = this,
+            expanded   = me.expandedParts,
+            states     = me.#viewStates,
+            autoMap    = MessageView.autoOpenedByExpandedParts,
+            autoOpened = autoMap.get(expanded),
+            prev       = me.#viewStateStore,
+            next       = me.resolveViewStore(store);
+
+        if (prev === next) {
+            return
+        }
+
+        if (!autoOpened) {
+            autoOpened = new Set();
+            autoMap.set(expanded, autoOpened)
+        }
+
+        if (prev) {
+            states.set(prev, {
+                expanded  : new Set(expanded),
+                autoOpened: new Set(autoOpened)
+            })
+        }
+
+        if (!next) {
+            prev && (expanded.clear(), autoOpened.clear());
+            me.#viewStateStore = null;
+            return
+        }
+
+        if (!prev && !states.has(next)) {
+            // First bind adopts configured initial entries, whether immediate or attached after construction.
+            states.set(next, {
+                expanded  : new Set(expanded),
+                autoOpened: new Set(autoOpened)
+            });
+            me.#viewStateStore = next;
+            return
+        }
+
+        expanded.clear();
+        autoOpened.clear();
+
+        let saved = states.get(next);
+
+        if (saved) {
+            for (const key of saved.expanded) expanded.add(key);
+            for (const key of saved.autoOpened) autoOpened.add(key)
+        }
+
+        me.#viewStateStore = next
     }
 
     /**
