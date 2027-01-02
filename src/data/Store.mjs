@@ -1344,8 +1344,8 @@ class Store extends Collection {
                 me.#memberships.set(record, token)
             }
 
-            // Hidden/filtered items are absent from me.map and do not bleed into the active projection map.
-            healCollection(me, index === undefined ? me.indexOf(item) : index);
+            // Hidden/filtered rows are absent from me.map: skip the O(N) visible `_items` scan unless a key is held there.
+            healCollection(me, index === undefined ? (me.map.has(pk) || me.map.has(rawKey) || me.map.has(rawPropertyKey) ? me.indexOf(item) : -1) : index);
 
             if (me.allItems) {
                 healCollection(me.allItems, me.allItems.indexOf(item))
